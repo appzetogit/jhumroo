@@ -9,7 +9,20 @@ WEB=/var/www/jhumroo
 
 echo "🚀 Deploying Jhumroo..."
 cd "$ROOT"
+OLD=$(git rev-parse HEAD)
 git pull --ff-only origin main
+
+# Malware guard: GitHub main was poisoned twice (Nov 14, Nov 24) with an `init` payload that
+# npm scripts ran as "node init && ...", plus code hidden after long whitespace in configs.
+# Check BEFORE any npm/node command runs; on a hit, roll back and stop.
+if git ls-files | grep -qE '(^|/)(init|config\.bat)$' \
+  || git grep -qE 'node +init' -- '*package.json' \
+  || git grep -qE '[[:space:]]{150,}[^[:space:]]' -- '*.js' '*.cjs' '*.mjs' '*.json' \
+  || git grep -qE '_0x[0-9a-f]{4,}' -- '*.js' '*.cjs' '*.mjs' ':!*.min.js'; then
+  echo "❌ MALWARE pattern in pulled code ($(git rev-parse --short HEAD)). Rolled back to $OLD. NOT deploying."
+  git reset --hard "$OLD"
+  exit 1
+fi
 
 # ---------- Frontend: build first, then swap into place (site is never empty mid-deploy) ----------
 echo "⚛️  Building frontend..."
