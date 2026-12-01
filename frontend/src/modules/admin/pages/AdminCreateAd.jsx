@@ -166,7 +166,7 @@ const AdminCreateAd = () => {
 
       if (res.success) {
         alert(isEditMode ? 'Advertisement updated successfully!' : 'Advertisement created successfully!');
-        navigate('/admin/ads');
+        navigate('/admin/user-ads');
       }
     } catch (error) {
       console.error('Failed to create ad:', error);

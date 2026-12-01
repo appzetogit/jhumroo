@@ -22,6 +22,16 @@ export const sendOTP = asyncHandler(async (req, res) => {
     });
   }
 
+  // PRPSMS is India-only and sends the LAST 10 digits, so a foreign number would text a stranger's Indian number.
+  // ponytail: India-only until an international SMS provider is added; then also make phone uniqueness countryCode+number.
+  const smsCodes = (process.env.OTP_COUNTRY_CODES || '+91').split(',').map((c) => c.trim());
+  if (!smsCodes.includes(countryCode)) {
+    return res.status(400).json({
+      success: false,
+      message: `Login with ${countryCode} numbers is coming soon. For now please use an Indian (+91) number.`
+    });
+  }
+
   // Existing account, or a pending signup: a new number gets no User row until complete-profile.
   let user = await User.findOne({ phoneNumber });
   if (!user) {
@@ -41,6 +51,12 @@ export const sendOTP = asyncHandler(async (req, res) => {
   // Generate OTP
   const otp = user.generateOTP();
   await user.save({ validateBeforeSave: false });
+
+  // Whitelisted test numbers log in with TEST_OTP_CODE (see User.verifyOTP), so no SMS is needed.
+  const testNumbers = (process.env.TEST_OTP_NUMBERS || '').split(',').map((n) => n.trim());
+  if (testNumbers.includes(phoneNumber)) {
+    return res.status(200).json({ success: true, message: 'OTP sent successfully' });
+  }
 
   // Send OTP via SMS service
   try {
@@ -226,7 +242,7 @@ export const refreshToken = asyncHandler(async (req, res) => {
  * @access  Private
  */
 export const completeProfile = asyncHandler(async (req, res) => {
-  const { username, fullName, email, country, state, dateOfBirth } = req.body;
+  const { username, fullName, email, country, state, district, dateOfBirth } = req.body;
 
   // Validate Full Name format
   if (fullName !== undefined) {
@@ -322,8 +338,10 @@ export const completeProfile = asyncHandler(async (req, res) => {
   // Update user profile fields
   if (fullName !== undefined) req.user.fullName = fullName.trim();
   if (email !== undefined) req.user.email = email ? email.trim() : '';
-  if (country) req.user.country = country;
-  if (state) req.user.state = state;
+  // Location drives ad targeting. District is optional here so older app builds (no district field) still sign up.
+  if (country) req.user.country = String(country).trim();
+  if (state) req.user.state = String(state).trim();
+  if (district) req.user.district = String(district).trim();
   if (dateOfBirth) req.user.dateOfBirth = dateOfBirth;
 
   // New signup: this is the first time the user is written to the database.

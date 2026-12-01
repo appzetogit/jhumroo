@@ -277,8 +277,9 @@ userSchema.index({ liveLocation: '2dsphere' });
 userSchema.index({ blockedUsers: 1 }); // "who blocked me" lookup on every feed/reel request
 
 // Virtual for full phone number
+// Undefined when the phone wasn't selected: was "undefinedundefined" in every public user payload.
 userSchema.virtual('fullPhoneNumber').get(function () {
-  return `${this.countryCode}${this.phoneNumber}`;
+  return this.phoneNumber ? `${this.countryCode || ''}${this.phoneNumber}` : undefined;
 });
 
 // Virtual for profile completeness check

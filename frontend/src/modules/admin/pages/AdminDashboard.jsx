@@ -6,7 +6,6 @@ import {
   BiCloudUpload,
   BiMusic,
   BiSolidMegaphone,
-  BiShieldQuarter,
   BiSupport,
   BiBlock,
   BiTrendingUp,
@@ -550,13 +549,6 @@ const OverviewCardsGrid = ({ stats }) => {
         icon={<BiSolidMegaphone size={24} />}
         accent="#ec4899"
         onClick={() => navigate('/admin/user-ads')}
-      />
-      <StatCard
-        label="Total Admin Ads"
-        value={stats?.overview?.totalAdminAds?.toLocaleString() || '0'}
-        icon={<BiShieldQuarter size={24} />}
-        accent="#8b5cf6"
-        onClick={() => navigate('/admin/ads')}
       />
       <StatCard
         label="Total Blocked Users"

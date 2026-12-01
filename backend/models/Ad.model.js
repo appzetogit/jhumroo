@@ -15,19 +15,13 @@ const adSchema = new mongoose.Schema(
       enum: ['User', 'Admin'],
       default: 'User'
     },
+    // Empty on a user ad until the app uploads it after payment (POST /ads/:id/media); never served without it.
     media: {
-      url: {
-        type: String,
-        required: [true, 'Media URL is required']
-      },
-      publicId: {
-        type: String,
-        required: true
-      },
+      url: String,
+      publicId: String,
       type: {
         type: String,
-        enum: ['video', 'image'],
-        required: true
+        enum: ['video', 'image']
       },
       thumbnail: String
     },
@@ -65,9 +59,15 @@ const adSchema = new mongoose.Schema(
       type: [String],
       default: []
     },
+    // States the picked districts belong to; districts narrow only these, other targetState entries stay whole.
+    targetDistrictStates: {
+      type: [String],
+      default: undefined
+    },
     music: {
       name: String,
-      url: String
+      url: String,
+      publicId: String
     },
     isActive: {
       type: Boolean,
@@ -111,7 +111,30 @@ const adSchema = new mongoose.Schema(
       type: Number,
       default: 0
     },
+    // Slab bought (snapshot at purchase). reachTarget null = no cap (legacy/admin ads).
+    slab: {
+      price: Number,
+      reach: Number
+    },
+    reachTarget: {
+      type: Number,
+      default: null
+    },
+    completedAt: Date,
+    // { 'YYYY-MM-DD' (IST): { views, reach, clicks } }
+    daily: {
+      type: mongoose.Schema.Types.Mixed,
+      default: {}
+    },
     stats: {
+      reachCount: {
+        type: Number,
+        default: 0
+      },
+      bookmarksCount: {
+        type: Number,
+        default: 0
+      },
       viewsCount: {
         type: Number,
         default: 0

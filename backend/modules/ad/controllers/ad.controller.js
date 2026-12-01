@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import Ad from '../../../models/Ad.model.js';
 import User from '../../../models/User.model.js';
 import Admin from '../../../models/Admin.model.js';
@@ -7,29 +8,48 @@ import SystemSetting from '../../../models/SystemSetting.model.js';
 import { asyncHandler } from '../../../middleware/errorHandler.js';
 import { uploadToS3, getFileUrl, deleteFromS3 } from '../../../utils/s3.js';
 import razorpayService from '../../../services/razorpay.service.js';
+import AdReach from '../../../models/AdReach.model.js';
+import { getIO, sendToUser } from '../../../config/socket.js';
+import { dayKey, dailyCap, servableAdsQuery } from '../adDelivery.js';
+import { ownsUploadKey } from '../../reel/controllers/reel.controller.js';
 import fs from 'fs';
 
-// Helper to get ads pricing settings
-const getAdsPricing = async () => {
-  let setting = await SystemSetting.findOne({ key: 'ads_pricing' });
-  if (!setting) {
-    setting = await SystemSetting.create({
-      key: 'ads_pricing',
-      value: {
-        shopPricePerDay: 200, // Default ₹200/day
-        chatPricePerDay: 400  // Default ₹400/day
-      }
-    });
+const DEFAULT_SLABS = [
+  { price: 150, reach: 900 },
+  { price: 300, reach: 2000 },
+  { price: 500, reach: 3500 },
+  { price: 1000, reach: 8000 }
+];
+
+// Admin-set slabs: pay `price` → ad reaches `reach` unique users over the chosen dates.
+const getAdSlabs = async () => {
+  const setting = await SystemSetting.findOne({ key: 'ads_slabs' }).lean();
+  return setting?.value?.length ? setting.value : DEFAULT_SLABS;
+};
+
+/** Targeting list from multipart/JSON: a JSON array string, a single string, or an array → trimmed non-empty strings. */
+export const toList = (v) => {
+  if (v === undefined || v === null || v === '') return [];
+  let list = v;
+  if (typeof v === 'string') {
+    try {
+      list = v.trim().startsWith('[') ? JSON.parse(v) : [v];
+    } catch {
+      list = [];
+    }
   }
-  // Migrate legacy flat pricing fields to per-day if needed
-  if (setting.value.shopPrice !== undefined && setting.value.shopPricePerDay === undefined) {
-    setting.value = {
-      shopPricePerDay: setting.value.shopPrice,
-      chatPricePerDay: setting.value.chatPrice
-    };
-    await setting.save();
+  return (Array.isArray(list) ? list : [list]).map((s) => String(s).trim()).filter(Boolean);
+};
+
+/** Validates admin input; returns sorted slabs or an error string. */
+export const parseSlabs = (input) => {
+  if (!Array.isArray(input) || input.length < 1 || input.length > 10) return 'Provide 1 to 10 slabs';
+  const slabs = input.map((s) => ({ price: Number(s?.price), reach: Number(s?.reach) }));
+  if (slabs.some((s) => !Number.isInteger(s.price) || s.price <= 0 || !Number.isInteger(s.reach) || s.reach <= 0)) {
+    return 'Price and reach must be whole numbers above 0';
   }
-  return setting.value;
+  if (new Set(slabs.map((s) => s.price)).size !== slabs.length) return 'Each slab needs a different price';
+  return slabs.sort((a, b) => a.price - b.price);
 };
 
 
@@ -50,15 +70,23 @@ export const createAd = asyncHandler(async (req, res) => {
   const mediaFile = req.files?.['media']?.[0];
   const musicFile = req.files?.['musicFile']?.[0];
 
-  if (!mediaFile) {
+  // The app sends no file: it opens Razorpay at once and attaches the S3 upload after payment (attachAdMedia).
+  if (!mediaFile && req.admin) {
     return res.status(400).json({
       success: false,
       message: 'Please upload a video or photo for the advertisement'
     });
   }
 
-  const { caption, link, targetCountry, targetState, targetDistricts, adType, whatsappNumber, welcomeMessage, musicName, isPlatformAd, startDate, endDate } = req.body;
+  const { caption, link, targetCountry, targetState, targetDistricts, adType, whatsappNumber, welcomeMessage, musicName, isPlatformAd, startDate, endDate, slabPrice } = req.body;
   if (!isSafeAdLink(link)) return res.status(400).json({ success: false, message: 'Link must be a http(s) website address' });
+
+  // Price comes from the admin slab, never from the client.
+  let slab = null;
+  if (!req.admin) {
+    slab = (await getAdSlabs()).find((s) => s.price === Number(slabPrice));
+    if (!slab) return res.status(400).json({ success: false, message: 'Please choose a valid ad plan.' });
+  }
 
   // Validate WhatsApp number format if objective is Chat (WhatsApp)
   if (adType === 'chat') {
@@ -71,9 +99,9 @@ export const createAd = asyncHandler(async (req, res) => {
     }
   }
 
-  const parsedDistricts = targetDistricts ? (typeof targetDistricts === 'string' ? JSON.parse(targetDistricts) : targetDistricts) : [];
-
-  const parsedStates = targetState ? (typeof targetState === 'string' ? (targetState.startsWith('[') ? JSON.parse(targetState) : [targetState].filter(Boolean)) : targetState) : [];
+  const parsedDistricts = toList(targetDistricts);
+  const parsedStates = toList(targetState);
+  const parsedDistrictStates = toList(req.body.targetDistrictStates);
 
   // Validate date range for user ads
   let parsedStartDate = null;
@@ -101,11 +129,9 @@ export const createAd = asyncHandler(async (req, res) => {
     }
   }
 
-  // Upload Media to S3
-  const s3Result = await uploadToS3(mediaFile.path, 'ads', mediaFile.mimetype);
-  fs.unlinkSync(mediaFile.path);
-
-  const mediaType = mediaFile.mimetype.startsWith('video') ? 'video' : 'image';
+  // Upload Media to S3 (old app builds / admin web still send it here)
+  const s3Result = mediaFile ? await uploadToS3(mediaFile.path, 'ads', mediaFile.mimetype) : null;
+  if (mediaFile) fs.unlinkSync(mediaFile.path);
 
   // Optional Music Upload
   let musicData = { name: musicName || '', url: '' };
@@ -129,11 +155,11 @@ export const createAd = asyncHandler(async (req, res) => {
   const ad = await Ad.create({
     user: adUserId,
     onModel,
-    media: {
+    media: s3Result ? {
       url: await getFileUrl(s3Result.key),
       publicId: s3Result.key,
-      type: mediaType
-    },
+      type: mediaFile.mimetype.startsWith('video') ? 'video' : 'image'
+    } : undefined,
     caption: caption || '',
     link: link || '',
     adType: adType || 'shop',
@@ -142,6 +168,7 @@ export const createAd = asyncHandler(async (req, res) => {
     targetCountry: targetCountry || 'India',
     targetState: parsedStates,
     targetDistricts: parsedDistricts,
+    targetDistrictStates: parsedDistricts.length ? parsedDistrictStates : undefined,
     music: musicResult ? {
       name: musicData.name,
       url: musicData.url,
@@ -152,14 +179,14 @@ export const createAd = asyncHandler(async (req, res) => {
     paymentStatus: req.admin ? 'paid' : 'pending',
     startDate: parsedStartDate,
     endDate: parsedEndDate,
-    durationDays
+    durationDays,
+    slab: slab || undefined,
+    reachTarget: slab ? slab.reach : null
   });
 
   if (!req.admin) {
     try {
-      const pricing = await getAdsPricing();
-      const pricePerDay = adType === 'chat' ? pricing.chatPricePerDay : pricing.shopPricePerDay;
-      const totalAmount = Math.round(pricePerDay * durationDays);
+      const totalAmount = slab.price;
 
       const order = await razorpayService.createOrder({
         amount: totalAmount,
@@ -278,43 +305,50 @@ export const toggleAdStatus = asyncHandler(async (req, res) => {
  * @access  Private
  */
 export const getAdAnalytics = asyncHandler(async (req, res) => {
-  let ad;
-  if (req.admin) {
-    ad = await Ad.findById(req.params.id).populate('user', 'username fullName profilePicture');
-  } else {
-    ad = await Ad.findOne({ _id: req.params.id, user: req.user._id });
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    return res.status(404).json({ success: false, message: 'Ad not found' });
   }
+  const id = new mongoose.Types.ObjectId(req.params.id);
+  // Ad + self-healing like/comment counts in one round trip (counts only leave here if the ad is the caller's).
+  const [ad, actualLikes, actualComments] = await Promise.all([
+    req.admin
+      ? Ad.findById(id).populate('user', 'username fullName profilePicture')
+      : Ad.findOne({ _id: id, user: req.user._id }),
+    Like.countDocuments({ ad: id }),
+    Comment.countDocuments({ ad: id, isDeleted: false, parentComment: null })
+  ]);
 
   if (!ad || (req.admin && !ad.user)) {
     return res.status(404).json({ success: false, message: 'Ad not found' });
   }
 
-  // Self-healing: sync actual counts from Like and Comment collections
-  const Like = (await import('../../../models/Like.model.js')).default;
-  const Comment = (await import('../../../models/Comment.model.js')).default;
-
-  const [actualLikes, actualComments] = await Promise.all([
-    Like.countDocuments({ ad: ad._id }),
-    Comment.countDocuments({ ad: ad._id, isDeleted: false, parentComment: null })
-  ]);
-
   const likesCount = ad.stats?.likesCount ?? 0;
   const commentsCount = ad.stats?.commentsCount ?? 0;
 
-  // Update if out of sync
+  // Update if out of sync (not awaited: the response already carries the right numbers)
   if (likesCount !== actualLikes || commentsCount !== actualComments) {
-    await Ad.findByIdAndUpdate(ad._id, {
+    Ad.updateOne({ _id: id }, {
       $set: {
         'stats.likesCount': actualLikes,
         'stats.commentsCount': actualComments
       }
-    });
+    }).catch(() => {});
     if (!ad.stats) ad.stats = {};
     ad.stats.likesCount = actualLikes;
     ad.stats.commentsCount = actualComments;
   }
 
-  res.json({ success: true, ad });
+  // Day-by-day series from start (or creation) to min(end, today), zero-filled.
+  const daily = [];
+  const stored = ad.daily || {};
+  const today = dayKey();
+  const last = ad.endDate && dayKey(ad.endDate) < today ? dayKey(ad.endDate) : today;
+  for (let d = dayKey(ad.startDate || ad.createdAt); d <= last && daily.length < 366; d = dayKey(Date.parse(d) + 86400000)) {
+    daily.push({ date: d, views: stored[d]?.views || 0, reach: stored[d]?.reach || 0, clicks: stored[d]?.clicks || 0 });
+  }
+  const cap = dailyCap(ad);
+
+  res.json({ success: true, ad, daily, dailyCap: Number.isFinite(cap) ? cap : null });
 });
 
 export const deleteAd = asyncHandler(async (req, res) => {
@@ -416,28 +450,7 @@ export const getUserAds = asyncHandler(async (req, res) => {
  * @access  Private
  */
 export const getAdsForFeed = asyncHandler(async (req, res) => {
-  const userCountry = req.user.country || 'India';
-  const userState = req.user.state || '';
-  
-  const query = { isActive: true, status: 'approved' };
-
-  const now = new Date();
-  now.setHours(0, 0, 0, 0);
-
-  // Ad target matching logic:
-  // - Ad must not restrict country, OR restrict to user's country
-  // - Ad must not restrict state, OR restrict to user's state
-  // - Ad must not restrict district, OR restrict to user's district
-  // - Ad date window: only show if today is within startDate..endDate (or no dates set for legacy ads)
-  query.$and = [
-    { $or: [{ targetCountry: { $exists: false } }, { targetCountry: '' }, { targetCountry: userCountry }] },
-    { $or: [{ targetState: { $exists: false } }, { targetState: '' }, { targetState: { $size: 0 } }, { targetState: userState }] },
-    { $or: [{ targetDistricts: { $size: 0 } }, { targetDistricts: { $exists: false } }, { targetDistricts: req.user.district }] },
-    { $or: [{ startDate: { $exists: false } }, { startDate: null }, { startDate: { $lte: now } }] },
-    { $or: [{ endDate: { $exists: false } }, { endDate: null }, { endDate: { $gte: now } }] }
-  ];
-
-  const ads = await Ad.find(query).populate('user', 'username profilePicture').limit(5);
+  const ads = await Ad.find(servableAdsQuery(req.user)).populate('user', 'username profilePicture').limit(5);
 
   const activeAds = ads.filter(ad => ad.user);
 
@@ -452,8 +465,51 @@ export const getAdsForFeed = asyncHandler(async (req, res) => {
  * @route   POST /api/ads/:id/view
  * @access  Public
  */
+const STATS_FIELDS = 'user onModel stats daily reachTarget isActive completedAt endDate';
+
+/** Push fresh numbers to the ad owner's open Ads Manager / dashboard. */
+// ponytail: one emit per view/click; throttle per ad if a single ad passes ~50 events/s.
+const emitAdStats = (ad) => {
+  if (!ad || ad.onModel !== 'User') return;
+  const today = dayKey();
+  sendToUser(ad.user, 'ad_stats_updated', {
+    adId: String(ad._id),
+    stats: ad.stats,
+    isActive: ad.isActive,
+    completedAt: ad.completedAt || null,
+    day: today,
+    today: ad.daily?.[today] || {},
+    dailyCap: Number.isFinite(dailyCap(ad)) ? dailyCap(ad) : null
+  });
+};
+
 export const trackView = asyncHandler(async (req, res) => {
-  await Ad.findByIdAndUpdate(req.params.id, { $inc: { 'stats.viewsCount': 1 } });
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false });
+  // Paused/finished ad still open on someone's screen: don't spend the advertiser's paid reach.
+  if (!(await Ad.exists({ _id: req.params.id, isActive: true, status: 'approved' }))) return res.status(200).json({ success: true });
+  const today = dayKey();
+  let newReach = false;
+  if (req.user) {
+    // Upsert counts a person once even before the unique index exists; the index closes the concurrent race.
+    try {
+      const r = await AdReach.updateOne(
+        { ad: req.params.id, user: req.user._id },
+        { $setOnInsert: { createdAt: new Date() } },
+        { upsert: true }
+      );
+      newReach = r.upsertedCount === 1;
+    } catch (e) {
+      if (e.code !== 11000) throw e; // 11000 = same person raced in twice → view only
+    }
+  }
+  const inc = { 'stats.viewsCount': 1, [`daily.${today}.views`]: 1 };
+  if (newReach) Object.assign(inc, { 'stats.reachCount': 1, [`daily.${today}.reach`]: 1 });
+  let ad = await Ad.findByIdAndUpdate(req.params.id, { $inc: inc }, { new: true, projection: STATS_FIELDS }).lean();
+  // Slab reach delivered → stop serving.
+  if (ad?.reachTarget && ad.isActive && ad.stats.reachCount >= ad.reachTarget) {
+    ad = await Ad.findByIdAndUpdate(ad._id, { $set: { isActive: false, completedAt: new Date() } }, { new: true, projection: STATS_FIELDS }).lean();
+  }
+  emitAdStats(ad);
   res.status(200).json({ success: true });
 });
 
@@ -463,7 +519,13 @@ export const trackView = asyncHandler(async (req, res) => {
  * @access  Public
  */
 export const trackClick = asyncHandler(async (req, res) => {
-  await Ad.findByIdAndUpdate(req.params.id, { $inc: { 'stats.clicksCount': 1 } });
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false });
+  const ad = await Ad.findByIdAndUpdate(
+    req.params.id,
+    { $inc: { 'stats.clicksCount': 1, [`daily.${dayKey()}.clicks`]: 1 } },
+    { new: true, projection: STATS_FIELDS }
+  ).lean();
+  emitAdStats(ad);
   res.status(200).json({ success: true });
 });
 /**
@@ -522,14 +584,9 @@ export const updateAd = asyncHandler(async (req, res) => {
   }
 
   if (targetCountry !== undefined) ad.targetCountry = targetCountry;
-  if (targetState !== undefined) {
-    ad.targetState = typeof targetState === 'string'
-      ? (targetState.startsWith('[') ? JSON.parse(targetState) : [targetState].filter(Boolean))
-      : targetState;
-  }
-  if (targetDistricts !== undefined) {
-    ad.targetDistricts = typeof targetDistricts === 'string' ? JSON.parse(targetDistricts) : targetDistricts;
-  }
+  if (targetState !== undefined) ad.targetState = toList(targetState);
+  if (targetDistricts !== undefined) ad.targetDistricts = toList(targetDistricts);
+  if (req.body.targetDistrictStates !== undefined) ad.targetDistrictStates = toList(req.body.targetDistrictStates);
 
   // Optional Media Replacement
   if (mediaFile) {
@@ -679,15 +736,51 @@ export const verifyAdPayment = asyncHandler(async (req, res) => {
   ad.paymentStatus = 'paid';
   ad.razorpayPaymentId = razorpay_payment_id;
   ad.razorpaySignature = razorpay_signature;
-  ad.status = 'pending'; // Awaiting admin approval after payment is verified
-  ad.isActive = false; // Keep inactive until approved
+  // Paid = live. Admin can still reject/pause later; the feed respects start/end dates.
+  ad.status = 'approved';
+  ad.isActive = !!ad.media?.url; // goes live once attachAdMedia lands the upload
   await ad.save();
 
   res.status(200).json({
     success: true,
-    message: 'Payment verified successfully. Ad is pending approval.',
+    message: 'Payment verified successfully. Your ad is live.',
     ad
   });
+});
+
+/**
+ * @desc    Attach the media the app uploaded straight to S3 (reels' create-upload-url) to a paid ad
+ * @route   POST /api/ads/:id/media   { key, videoId, mediaType: 'video'|'image', musicName? } + optional musicFile
+ * @access  Private
+ */
+export const attachAdMedia = asyncHandler(async (req, res) => {
+  const musicFile = req.files?.['musicFile']?.[0];
+  const drop = () => musicFile && fs.unlink(musicFile.path, () => {});
+  const { key, videoId, mediaType, musicName } = req.body;
+  const ad = await Ad.findById(req.params.id);
+  if (!ad || ad.onModel !== 'User' || String(ad.user) !== String(req.user._id)) {
+    drop();
+    return res.status(404).json({ success: false, message: 'Advertisement not found' });
+  }
+  // Only the first upload of a paid ad: replacing approved media goes through updateAd (back to review).
+  if (ad.paymentStatus !== 'paid' || ad.media?.url) {
+    drop();
+    return res.status(400).json({ success: false, message: ad.media?.url ? 'This ad already has media.' : 'Please complete the payment first.' });
+  }
+  if (!ownsUploadKey(req, key, videoId) || !['video', 'image'].includes(mediaType)) {
+    drop();
+    return res.status(400).json({ success: false, message: 'Invalid upload' });
+  }
+
+  ad.media = { url: await getFileUrl(key), publicId: key, type: mediaType };
+  if (musicFile) {
+    const m = await uploadToS3(musicFile.path, 'ads/music', musicFile.mimetype);
+    drop();
+    ad.music = { name: musicName || musicFile.originalname, url: await getFileUrl(m.key), publicId: m.key };
+  }
+  ad.isActive = ad.status === 'approved';
+  await ad.save();
+  res.status(200).json({ success: true, message: 'Your ad is uploaded and live.', ad });
 });
 
 /**
@@ -696,11 +789,7 @@ export const verifyAdPayment = asyncHandler(async (req, res) => {
  * @access  Public
  */
 export const getAdsPricingRoute = asyncHandler(async (req, res) => {
-  const pricing = await getAdsPricing();
-  res.status(200).json({
-    success: true,
-    pricing
-  });
+  res.status(200).json({ success: true, slabs: await getAdSlabs() });
 });
 
 /**
@@ -716,11 +805,7 @@ export const getAdsPricingAdminRoute = asyncHandler(async (req, res) => {
     });
   }
 
-  const pricing = await getAdsPricing();
-  res.status(200).json({
-    success: true,
-    pricing
-  });
+  res.status(200).json({ success: true, slabs: await getAdSlabs() });
 });
 
 /**
@@ -736,41 +821,19 @@ export const updateAdsPricingAdminRoute = asyncHandler(async (req, res) => {
     });
   }
 
-  const { shopPricePerDay, chatPricePerDay } = req.body;
+  const slabs = parseSlabs(req.body.slabs);
+  if (typeof slabs === 'string') return res.status(400).json({ success: false, message: slabs });
 
-  if (shopPricePerDay === undefined || chatPricePerDay === undefined) {
-    return res.status(400).json({
-      success: false,
-      message: 'Please provide shopPricePerDay and chatPricePerDay'
-    });
+  await SystemSetting.findOneAndUpdate({ key: 'ads_slabs' }, { key: 'ads_slabs', value: slabs }, { upsert: true });
+
+  // Push new slabs to every open Create Ad screen.
+  try {
+    getIO().emit('ads_pricing_updated', { slabs });
+  } catch (err) {
+    console.error('[Ads] pricing broadcast failed:', err.message);
   }
 
-  const shopNum = parseFloat(shopPricePerDay);
-  const chatNum = parseFloat(chatPricePerDay);
-
-  if (isNaN(shopNum) || shopNum < 0 || isNaN(chatNum) || chatNum < 0) {
-    return res.status(400).json({
-      success: false,
-      message: 'Prices must be positive numbers'
-    });
-  }
-
-  let setting = await SystemSetting.findOne({ key: 'ads_pricing' });
-  if (!setting) {
-    setting = new SystemSetting({ key: 'ads_pricing' });
-  }
-
-  setting.value = {
-    shopPricePerDay: shopNum,
-    chatPricePerDay: chatNum
-  };
-  await setting.save();
-
-  res.status(200).json({
-    success: true,
-    message: 'Ads pricing updated successfully',
-    pricing: setting.value
-  });
+  res.status(200).json({ success: true, message: 'Ad plans updated successfully', slabs });
 });
 
 /**

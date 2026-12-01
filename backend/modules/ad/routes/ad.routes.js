@@ -16,6 +16,7 @@ import {
   getAdsPricingAdminRoute,
   updateAdsPricingAdminRoute,
   verifyAdPayment,
+  attachAdMedia,
   getAdsPaymentRecordsAdminRoute
 } from '../controllers/ad.controller.js';
 import { protect } from '../../../middleware/auth.js';
@@ -40,6 +41,7 @@ router.get('/admin/user-ads', protect, getUserAds);
 // Parameterized routes
 router.get('/:id/analytics', protect, getAdAnalytics);
 router.put('/:id', protect, uploadAdWithMusic, updateAd);
+router.post('/:id/media', protect, uploadAdWithMusic, attachAdMedia);
 router.patch('/:id/toggle', protect, toggleAdStatus);
 router.patch('/:id/review', protect, reviewAd);
 router.delete('/:id', protect, deleteAd);

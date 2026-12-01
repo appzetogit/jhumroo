@@ -172,6 +172,11 @@ const PaymentRecordsTable = ({ ads, onInspect }) => {
                 </td>
                 <td>
                   <strong className="payment-amount">₹{ad.paymentAmount || 0}</strong>
+                  {ad.reachTarget ? (
+                    <div style={{ fontSize: 12, color: 'var(--admin-muted)' }}>
+                      Reach {(ad.stats?.reachCount || 0).toLocaleString()} / {ad.reachTarget.toLocaleString()}
+                    </div>
+                  ) : null}
                 </td>
                 <td>
                   <div className="razorpay-ids">

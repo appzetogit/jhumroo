@@ -265,13 +265,13 @@ export const getReelComments = asyncHandler(async (req, res) => {
   const skip = (page - 1) * limit;
   const sortBy = req.query.sortBy || 'recent'; // 'recent' or 'popular'
 
-  // Check if content exists
-  let content = await Reel.findById(reelId).populate('user', 'commentPrivacy blockedCommenters');
-  let isAd = false;
-  if (!content) {
-    content = await Ad.findById(reelId).populate('user', 'commentPrivacy blockedCommenters');
-    isAd = true;
-  }
+  // Reel or ad, looked up together so ad comments don't wait on a second round trip.
+  const [reelDoc, adDoc] = await Promise.all([
+    Reel.findById(reelId).populate('user', 'commentPrivacy blockedCommenters'),
+    Ad.findById(reelId).populate('user', 'commentPrivacy blockedCommenters')
+  ]);
+  const content = reelDoc || adDoc;
+  const isAd = !reelDoc;
 
   if (!content) {
     return res.status(404).json({
@@ -322,16 +322,16 @@ export const getReelComments = asyncHandler(async (req, res) => {
     query.user = { $nin: [...new Set(blockedUsers)] };
   }
 
-  // Get top-level comments (no parent)
-  const comments = await Comment.find(query)
-    .sort(sortCriteria)
-    .skip(skip)
-    .limit(limit)
-    .populate('user', 'username fullName profilePicture isVerified')
-    .lean();
-
-  // Get total count
-  const totalComments = await Comment.countDocuments(query);
+  // Top-level comments (no parent) + total, in parallel
+  const [comments, totalComments] = await Promise.all([
+    Comment.find(query)
+      .sort(sortCriteria)
+      .skip(skip)
+      .limit(limit)
+      .populate('user', 'username fullName profilePicture isVerified')
+      .lean(),
+    Comment.countDocuments(query)
+  ]);
 
   // Self-healing commentsCount sync
   if (content && content.stats && content.stats.commentsCount !== totalComments) {

@@ -273,3 +273,29 @@ export const notifyFollowersLive = async ({ broadcasterId, liveStreamId, title }
     console.error('[LiveNotification] Error in notifyFollowersLive:', error);
   }
 };
+
+/**
+ * Push for a direct message (push only: chats don't go into the Activity list). The app hides it while in the
+ * foreground, where the socket already delivers it; muted conversations stay silent.
+ */
+export const sendMessagePush = async ({ receiver, sender, conversation, messageType, text }) => {
+  try {
+    if (conversation.mutedBy?.some((id) => id.toString() === receiver._id.toString())) return;
+    const tokens = [...new Set([receiver.fcmToken, receiver.fcmTokenMobile].filter((t) => t && t.trim()))];
+    if (!tokens.length) return;
+    const preview = { image: '📷 Photo', video: '🎥 Video', reel: 'Shared a reel' }[messageType] || text || 'Sent you a message';
+    await sendPush({
+      data: {
+        type: 'message',
+        title: sender.fullName || sender.username || 'New message',
+        body: preview.length > 100 ? preview.substring(0, 97) + '...' : preview,
+        senderId: sender._id.toString(),
+        senderUsername: sender.username || '',
+        conversationId: conversation._id.toString(),
+      },
+      android: { priority: 'high', ttl: 24 * 60 * 60 * 1000 },
+    }, tokens);
+  } catch (error) {
+    console.error('[MessagePush] failed:', error.message);
+  }
+};

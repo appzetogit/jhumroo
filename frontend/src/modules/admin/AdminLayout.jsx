@@ -11,7 +11,6 @@ import {
   BiMusic,
   BiFlag,
   BiPlay,
-  BiRocket,
   BiBookmark,
   BiSupport,
   BiFile,
@@ -29,7 +28,6 @@ import AdminProblemReports from './pages/AdminProblemReports';
 import AdminSupportRequests from './pages/AdminSupportRequests';
 import AdminTermsAndPolicy from './pages/AdminTermsAndPolicy';
 import AdminNotifications from './pages/AdminNotifications';
-import AdminAds from './pages/AdminAds';
 import AdminInterests from './pages/AdminInterests';
 import AdminProfile from './pages/AdminProfile';
 import AdminUserDetails from './pages/AdminUserDetails';
@@ -80,7 +78,6 @@ const NAV_ITEMS = [
   { id: 'static-pages', label: 'Terms & Policy', icon: BiFile, path: '/admin/terms-and-policy' },
   { id: 'notifications', label: 'Notifications', icon: BiBell, path: '/admin/notifications' },
   { id: 'user-ads', label: 'User Ads Manager', icon: BiGroup, path: '/admin/user-ads' },
-  { id: 'ads', label: 'Advertisements', icon: BiRocket, path: '/admin/ads' },
   { id: 'interests', label: 'Interests', icon: BiBookmark, path: '/admin/interests' },
   { id: 'ads-payment-setup', label: 'Ads Payment Setup', icon: BiCreditCard, path: '/admin/ads-payment-setup' },
   { id: 'ads-payment-records', label: 'Ads Payment Record', icon: BiCreditCard, path: '/admin/ads-payment-records' },
@@ -190,8 +187,6 @@ const AdminLayout = () => {
             <Route path="terms-and-policy" element={<AdminTermsAndPolicy />} />
             <Route path="notifications" element={<AdminNotifications />} />
             <Route path="user-ads" element={<AdminUserAds />} />
-            <Route path="ads" element={<AdminAds />} />
-            <Route path="ads/create" element={<AdminCreateAd />} />
             <Route path="ads/edit/:adId" element={<AdminCreateAd />} />
             <Route path="interests" element={<AdminInterests />} />
             <Route path="ads-payment-setup" element={<AdminAdsPaymentSetup />} />

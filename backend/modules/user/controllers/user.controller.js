@@ -271,6 +271,11 @@ export const updateProfile = asyncHandler(async (req, res) => {
       ...notificationSettings
     };
   }
+  // Location (ad targeting). Blank values are ignored so a partial update can't wipe it.
+  for (const field of ['country', 'state', 'district']) {
+    const v = req.body[field];
+    if (typeof v === 'string' && v.trim()) user[field] = v.trim().slice(0, 100);
+  }
 
   await user.save();
 

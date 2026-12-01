@@ -6,6 +6,7 @@ import Follow from '../../../models/Follow.model.js';
 import { asyncHandler } from '../../../middleware/errorHandler.js';
 import { uploadImage, uploadVideo, deleteFile } from '../../../config/cloudinary.js';
 import { getIO, getOnlineSet } from '../../../config/socket.js';
+import { sendMessagePush } from '../../../utils/notificationService.js';
 import fs from 'fs';
 
 /**
@@ -360,6 +361,8 @@ export const sendMessage = asyncHandler(async (req, res) => {
     conversationId: conversation._id,
     message: message.toObject()
   });
+  // Chats had no push at all: a closed app never heard about new messages. Fire-and-forget.
+  sendMessagePush({ receiver, sender: req.user, conversation, messageType, text: content.text });
 
   res.status(201).json({
     success: true,

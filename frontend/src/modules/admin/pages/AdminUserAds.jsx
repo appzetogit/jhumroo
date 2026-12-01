@@ -290,6 +290,12 @@ const AdRow = ({ ad, onToggle, onDelete, onEdit, onViewComments, onApprove, onRe
             );
           })()}
 
+          {ad.reachTarget ? (
+            <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-600">
+              <span>₹{ad.slab?.price ?? ad.paymentAmount} · Reach {(ad.stats?.reachCount || 0).toLocaleString()}/{ad.reachTarget.toLocaleString()}</span>
+            </div>
+          ) : null}
+
           <div className="flex items-center gap-1.5" title={statesArray.join(', ') || 'All States'}>
             <BiTargetLock />
             <span>

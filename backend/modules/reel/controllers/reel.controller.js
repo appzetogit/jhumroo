@@ -16,6 +16,9 @@ import WatchAnalytics from '../../../models/WatchAnalytics.model.js';
 import ReelView from '../../../models/ReelView.model.js';
 import { isUserAllowedToViewReels } from '../../../utils/geoHelper.js';
 import { getIO } from '../../../config/socket.js';
+import { pickAdForFeed } from '../../ad/adDelivery.js';
+import { rankFeed } from '../feedRanking.js';
+import UserPreference from '../../../models/UserPreference.model.js';
 import fs from 'fs';
 import axios from 'axios';
 import { escapeRegex } from '../../../utils/regex.js';
@@ -123,7 +126,7 @@ export const createUploadUrl = asyncHandler(async (req, res) => {
 const MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024;
 
 /** The key/videoId pair must be the one createUploadUrl issued to THIS user. */
-const ownsUploadKey = (req, key, videoId) =>
+export const ownsUploadKey = (req, key, videoId) =>
   typeof key === 'string' && mongoose.Types.ObjectId.isValid(videoId) &&
   key.startsWith(`uploads/raw/${req.user._id}/${videoId}-`) && !key.includes('..');
 
@@ -371,9 +374,6 @@ export const createReel = asyncHandler(async (req, res) => {
   });
 });
 
-// Fixed global seed so all users receive the exact same deterministic feed sequence
-const GLOBAL_FEED_SEED = 789123;
-
 /**
  * Helper to identify if a candidate item is a photo post/reel
  */
@@ -383,29 +383,6 @@ const isPhotoCandidate = (item) => {
   const url = item.video?.url || item.rawVideoUrl || '';
   if (url && (url.match(/\.(jpeg|jpg|png|webp)($|\?)/i) || url.includes('photo'))) return true;
   return false;
-};
-
-/**
- * Deterministically shuffles an array using a numeric seed.
- * Uses a basic LCG-based pseudo-random generator to ensure consistency.
- */
-const seededShuffle = (array, seed) => {
-  const shuffled = [...array];
-  let m = shuffled.length, t, i;
-  let currentSeed = seed;
-  
-  const lcg = () => {
-    currentSeed = (1103515245 * currentSeed + 12345) % 2147483648;
-    return currentSeed / 2147483648;
-  };
-
-  while (m) {
-    i = Math.floor(lcg() * m--);
-    t = shuffled[m];
-    shuffled[m] = shuffled[i];
-    shuffled[i] = t;
-  }
-  return shuffled;
 };
 
 /**
@@ -428,24 +405,16 @@ export const getFeedReels = asyncHandler(async (req, res) => {
   const limit = Math.min(parseInt(req.query.limit) || 10, 20);
   const cursor = req.query.cursor;
 
-  let seed;
+  // A session = one open of the feed: a fresh seed (order varies per open) + its start time. The cursor carries
+  // both, so later pages rank the same reels against the same "seen" snapshot (no repeats or skips).
+  let seed = Math.floor(Math.random() * 2 ** 31);
   let offset = 0;
-
-  if (cursor) {
-    try {
-      const decoded = Buffer.from(cursor, 'base64').toString('ascii');
-      const [parsedSeed, parsedOffset] = decoded.split('_');
-      seed = parseInt(parsedSeed) || GLOBAL_FEED_SEED;
-      offset = parseInt(parsedOffset) || 0;
-    } catch (e) {
-      console.error('[getFeedReels] Cursor decoding failed:', e);
-      seed = GLOBAL_FEED_SEED;
-      offset = 0;
-    }
-  } else {
-    // If client supplied explicit query seed, use it; otherwise use GLOBAL_FEED_SEED for all users
-    seed = req.query.seed ? parseInt(req.query.seed) : GLOBAL_FEED_SEED;
-    offset = 0;
+  let sessionStart = Date.now();
+  if (typeof cursor === 'string' && cursor) {
+    const [s, o, t] = Buffer.from(cursor, 'base64').toString('ascii').split('_').map((n) => parseInt(n, 10));
+    if (Number.isFinite(s)) seed = s;
+    if (Number.isFinite(o) && o >= 0) offset = o;
+    if (Number.isFinite(t) && t <= sessionStart) sessionStart = t; // old 2-part cursors: rank as of now
   }
 
   // Build query based on audience privacy
@@ -490,10 +459,11 @@ export const getFeedReels = asyncHandler(async (req, res) => {
     }
   }
 
-  // Retrieve candidate pool of the 1000 most recent active reels matching the privacy rules
-  // Only the fields needed to shuffle/classify; full docs are fetched for the page slice below.
+  // Candidate pool: the 1000 most recent reels matching the privacy rules, as of the session start (reels posted
+  // mid-session wait for the next open, so pages don't shift). Only the fields needed to rank/classify.
+  baseQuery.createdAt = { $lte: new Date(sessionStart) };
   const candidates = await Reel.find(baseQuery)
-    .select('_id isPhoto postType video.type video.url rawVideoUrl')
+    .select('_id user createdAt stats hashtags isPhoto postType video.type video.url rawVideoUrl')
     .sort({ createdAt: -1 })
     .limit(1000)
     .lean();
@@ -519,9 +489,29 @@ export const getFeedReels = asyncHandler(async (req, res) => {
     }
   }
 
-  // Shuffle both video reels and photo posts deterministically using global seed
-  const shuffledVideos = seededShuffle(videoCandidates, seed);
-  const shuffledPhotos = seededShuffle(photoCandidates, seed + 9999);
+  // Personal signals: what this user already watched (before this session), follows, likes and dislikes.
+  let seenSet = new Set();
+  let pref = null;
+  if (req.user) {
+    const [views, p] = await Promise.all([
+      ReelView.find({ user: req.user._id, reel: { $in: candidates.map((c) => c._id) }, viewedAt: { $lt: new Date(sessionStart) } })
+        .select('reel')
+        .lean(),
+      UserPreference.findOne({ user: req.user._id }).select('interestVectors dislikedCreators dislikedTopics').lean()
+    ]);
+    seenSet = new Set(views.map((v) => v.reel.toString()));
+    pref = p;
+  }
+  const rankCtx = {
+    now: sessionStart,
+    seed,
+    followingSet: new Set(followingIds.map(String)),
+    interests: pref?.interestVectors || null,
+    dislikedCreators: new Set((pref?.dislikedCreators || []).map(String)),
+    dislikedTopics: new Set(pref?.dislikedTopics || [])
+  };
+  const shuffledVideos = rankFeed(videoCandidates, rankCtx, seenSet);
+  const shuffledPhotos = rankFeed(photoCandidates, rankCtx, seenSet);
 
   // Interleave videos and photos into a single unified sequence (2 videos : 1 photo pattern)
   const combinedCandidates = [];
@@ -554,7 +544,7 @@ export const getFeedReels = asyncHandler(async (req, res) => {
   const nextOffset = offset + batch.length;
   hasMore = combinedCandidates.length > nextOffset;
   if (hasMore) {
-    nextCursor = Buffer.from(`${seed}_${nextOffset}`).toString('base64');
+    nextCursor = Buffer.from(`${seed}_${nextOffset}_${sessionStart}`).toString('base64');
   }
 
   // Populate user data. `options: { lean: true }` keeps populated subdocuments
@@ -569,15 +559,10 @@ export const getFeedReels = asyncHandler(async (req, res) => {
 
   // Inject Ads and Like/Save status
   if (reels.length > 0) {
-    const ads = await Ad.find({ isActive: true, status: 'approved' })
-      .limit(5)
-      .populate('user', 'username profilePicture isVerified')
-      .lean();
+    // Targeted, paid, in-date, under its slab's daily reach pace.
+    const ad = await pickAdForFeed(req.user);
 
-    const activeUserAds = ads.filter(ad => ad.user);
-
-    if (activeUserAds.length > 0) {
-      const ad = activeUserAds[0];
+    if (ad) {
       reels.splice(Math.floor(reels.length / 2), 0, {
         ...ad,
         _id: ad._id.toString(),
@@ -877,7 +862,8 @@ export const getTrendingReels = asyncHandler(async (req, res) => {
         retention: {
           $cond: [
             { $gt: ["$stats.viewsCount", 0] },
-            { $multiply: [{ $divide: ["$stats.totalWatchTime", { $multiply: ["$stats.viewsCount", { $ifNull: ["$video.duration", 15] }] }] }, 100] },
+            // duration is 0 for photos and not-yet-processed reels ($ifNull doesn't catch 0) → was a 500 "divide by zero"
+            { $multiply: [{ $divide: ["$stats.totalWatchTime", { $multiply: ["$stats.viewsCount", { $max: [{ $ifNull: ["$video.duration", 15] }, 1] }] }] }, 100] },
             0
           ]
         }

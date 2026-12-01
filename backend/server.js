@@ -8,6 +8,7 @@ import helmet from 'helmet';
 import compression from 'compression';
 import morgan from 'morgan';
 import cookieParser from 'cookie-parser';
+import { sanitizeInput } from './middleware/sanitize.js';
 import dotenv from 'dotenv';
 import connectDB from './config/database.js';
 import { errorHandler } from './middleware/errorHandler.js';
@@ -114,6 +115,7 @@ app.use(compression()); // Compress responses
 app.use(express.json({ limit: '2mb' })); // Parse JSON bodies
 app.use(express.urlencoded({ extended: true, limit: '2mb' })); // Parse URL-encoded bodies
 app.use(cookieParser()); // Parse cookies
+app.use(sanitizeInput); // Strip `$` operator keys from body/query (NoSQL injection)
 if (process.env.NODE_ENV === 'development') app.use(morgan('dev')); // Logging (off in prod: per-request stdout is costly)
 
 // Rate limiting
