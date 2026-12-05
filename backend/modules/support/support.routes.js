@@ -7,8 +7,12 @@ import {
 } from './support.controller.js';
 import { protect } from '../../middleware/auth.js';
 import { protectAdmin } from '../../middleware/adminAuth.js';
+import { supportFormRateLimiter } from '../../middleware/rateLimiter.js';
 
 const router = express.Router();
+
+// Website support form (no login)
+router.post('/public', supportFormRateLimiter, createSupportRequest);
 
 // User routes
 router.post('/', protect, createSupportRequest);

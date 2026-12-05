@@ -5,13 +5,15 @@ import SupportRequest from '../../models/SupportRequest.model.js';
  */
 export const createSupportRequest = async (req, res) => {
   try {
-    const { name, email, phoneNumber, reason } = req.body;
-    const userId = req.user._id;
+    const { name, email, reason } = req.body;
+    // App requests are logged in and must send a phone; website (/public) requests may omit it.
+    const userId = req.user?._id;
+    const phoneNumber = req.body.phoneNumber || (userId ? '' : undefined);
 
-    if (!name || !email || !phoneNumber || !reason) {
+    if (!name || !email || !reason || phoneNumber === '') {
       return res.status(400).json({ success: false, message: 'All fields are required' });
     }
-    if ([name, email, phoneNumber, reason].some((v) => typeof v !== 'string') || name.length > 60 || reason.length > 1000) {
+    if ([name, email, reason, phoneNumber ?? ''].some((v) => typeof v !== 'string') || name.length > 60 || reason.length > 1000) {
       return res.status(400).json({ success: false, message: 'Invalid or too long input' });
     }
 
@@ -34,14 +36,15 @@ export const createSupportRequest = async (req, res) => {
 
     // Phone check
     const phoneRegex = /^[6-9]\d{9}$/;
-    if (!phoneRegex.test(phoneNumber)) {
+    if (phoneNumber !== undefined && !phoneRegex.test(phoneNumber)) {
       return res.status(400).json({ success: false, message: 'Please enter a valid 10-digit mobile number' });
     }
 
     const request = await SupportRequest.create({
       userId,
-      name,
-      email,
+      source: userId ? 'app' : 'web',
+      name: name.trim(),
+      email: cleanEmail,
       phoneNumber,
       reason
     });

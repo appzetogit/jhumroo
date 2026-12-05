@@ -3,8 +3,12 @@ import mongoose from 'mongoose';
 const supportRequestSchema = new mongoose.Schema({
   userId: {
     type: mongoose.Schema.Types.ObjectId,
-    ref: 'User',
-    required: true
+    ref: 'User'
+  },
+  source: {
+    type: String,
+    enum: ['app', 'web'],
+    default: 'app'
   },
   name: {
     type: String,
@@ -15,8 +19,7 @@ const supportRequestSchema = new mongoose.Schema({
     required: true
   },
   phoneNumber: {
-    type: String,
-    required: true
+    type: String
   },
   reason: {
     type: String,

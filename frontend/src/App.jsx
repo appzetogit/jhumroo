@@ -6,6 +6,7 @@ import AdminLayout from './modules/admin/AdminLayout';
 import AdminLogin from './modules/admin/pages/AdminLogin';
 import adminAuthService from './services/adminAuthService';
 import adminStaticPageService from './services/adminStaticPageService';
+import api from './services/api';
 import LenisProvider from './components/LenisProvider';
 import { FaGooglePlay, FaApple } from 'react-icons/fa';
 import logo from './assets/loginPage/Logo.png';
@@ -44,6 +45,7 @@ const LandingPage = () => {
         <Link to="/terms-and-condition" className="hover:text-white underline">Terms & Conditions</Link>
         <Link to="/privacy-policy" className="hover:text-white underline">Privacy Policy</Link>
         <Link to="/child-policy" className="hover:text-white underline">Child Policy</Link>
+        <Link to="/support" className="hover:text-white underline">Support</Link>
       </div>
     </div>
   );
@@ -70,6 +72,59 @@ const StaticPage = ({ slug }) => {
   );
 };
 
+const input = 'w-full rounded-xl bg-white/5 border border-white/10 px-4 py-3 text-white placeholder-white/30 outline-none focus:border-[#FE2C55] transition';
+
+const SupportPage = () => {
+  const [form, setForm] = useState({ name: '', email: '', phoneNumber: '', reason: '' });
+  const [status, setStatus] = useState({ sending: false, done: false, error: '' });
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setStatus({ sending: true, done: false, error: '' });
+    try {
+      await api.post('/support-requests/public', form);
+      setStatus({ sending: false, done: true, error: '' });
+    } catch (err) {
+      setStatus({ sending: false, done: false, error: err?.message || 'Something went wrong. Please try again.' });
+    }
+  };
+
+  return (
+    <div className="min-h-screen h-full overflow-y-auto bg-black text-white px-4 py-8">
+      <div className="max-w-xl mx-auto">
+        <Link to="/" className="text-sm text-white/60 hover:text-white">&larr; Back</Link>
+        <div className="flex flex-col items-center text-center mt-6 mb-8">
+          <img src={logo} alt="Jhumroo" className="w-16 h-16 object-contain" />
+          <h1 className="text-3xl font-bold mt-4">How can we help?</h1>
+          <p className="text-white/60 mt-2">Send us your question or problem. Our team replies to your email within 24–48 hours.</p>
+        </div>
+
+        {status.done ? (
+          <div className="rounded-2xl border border-white/10 bg-white/5 p-8 text-center">
+            <div className="text-4xl mb-3">✓</div>
+            <h2 className="text-xl font-semibold">Request received</h2>
+            <p className="text-white/60 mt-2">We'll get back to you at <span className="text-white">{form.email}</span> within 24–48 hours.</p>
+          </div>
+        ) : (
+          <form onSubmit={submit} className="rounded-2xl border border-white/10 bg-white/5 p-6 space-y-4">
+            <input className={input} placeholder="Your name" value={form.name} onChange={set('name')} required maxLength={60} />
+            <input className={input} type="email" placeholder="Email address" value={form.email} onChange={set('email')} required />
+            <input className={input} type="tel" placeholder="Mobile number (optional)" value={form.phoneNumber} onChange={set('phoneNumber')} maxLength={10} pattern="[6-9][0-9]{9}" />
+            <textarea className={`${input} min-h-[140px] resize-y`} placeholder="Describe your issue" value={form.reason} onChange={set('reason')} required maxLength={1000} />
+            {status.error && <p className="text-sm text-[#FE2C55]">{status.error}</p>}
+            <button type="submit" disabled={status.sending} className="w-full rounded-xl bg-[#FE2C55] py-3 font-semibold hover:bg-[#FE2C55]/90 disabled:opacity-60 transition">
+              {status.sending ? 'Sending…' : 'Submit request'}
+            </button>
+          </form>
+        )}
+
+        <p className="text-center text-sm text-white/50 mt-6">Have the app? Go to Settings → Help Center → Support.</p>
+      </div>
+    </div>
+  );
+};
+
 const AppContent = () => {
   const { pathname } = useLocation();
   const { theme } = useTheme();
@@ -87,6 +142,7 @@ const AppContent = () => {
         <Route path="/terms-and-condition" element={<StaticPage slug="terms-and-condition" />} />
         <Route path="/privacy-policy" element={<StaticPage slug="privacy-policy" />} />
         <Route path="/child-policy" element={<StaticPage slug="child-policy" />} />
+        <Route path="/support" element={<SupportPage />} />
         <Route path="/admin/login" element={<AdminLogin />} />
         <Route
           path="/admin/*"

@@ -68,6 +68,15 @@ export const authRateLimiter = rateLimit({
   skip: (req) => isLocal(req),
 });
 
+/** Public (no-login) support form on the website */
+export const supportFormRateLimiter = rateLimit({
+  ...storeFor('support'),
+  windowMs: 60 * 60 * 1000,
+  max: isDev ? 1000 : 5,
+  message: { success: false, message: 'Too many requests, please try again later' },
+  skip: (req) => isLocal(req),
+});
+
 /**
  * OTP rate limiter
  */

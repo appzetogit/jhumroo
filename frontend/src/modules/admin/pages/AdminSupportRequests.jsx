@@ -97,13 +97,16 @@ const AdminSupportRequests = () => {
               <div key={request._id} className="admin-table-row admin-support-table-grid">
                 <div className="flex flex-col">
                   <p className="font-bold text-admin-strong text-[14px] truncate">{request.name}</p>
+                  <span className={`mt-1 w-fit text-[10px] font-bold uppercase px-2 py-0.5 rounded ${request.source === 'web' ? 'bg-purple-100 text-purple-700' : 'bg-gray-100 text-gray-600'}`}>
+                    {request.source === 'web' ? 'Web' : 'App'}
+                  </span>
                 </div>
 
                 <div className="min-w-0 pr-2">
-                  <div className="flex items-center gap-1 text-[13px] font-medium text-gray-700 truncate" title={request.email}>
+                  <a href={`mailto:${request.email}`} className="flex items-center gap-1 text-[13px] font-medium text-gray-700 hover:text-[#FE2C55] truncate" title={`Email ${request.email}`}>
                     <BiEnvelope size={13} className="text-gray-400 shrink-0" />
                     <span className="truncate">{request.email || 'N/A'}</span>
-                  </div>
+                  </a>
                   {request.phoneNumber && (
                     <div className="flex items-center gap-1 text-[11px] text-gray-400 truncate mt-0.5">
                       <BiPhone size={11} className="shrink-0" />
@@ -176,7 +179,7 @@ const AdminSupportRequests = () => {
                       <div className="w-7 h-7 rounded-lg bg-gray-50 flex items-center justify-center text-gray-400 shrink-0">
                         <BiEnvelope size={15} />
                       </div>
-                      <p className="text-xs text-gray-600 truncate">{selectedRequest.email}</p>
+                      <a href={`mailto:${selectedRequest.email}`} className="text-xs text-gray-600 hover:text-[#FE2C55] truncate">{selectedRequest.email}</a>
                     </div>
                     {selectedRequest.phoneNumber && (
                       <div className="flex items-center gap-2">
@@ -231,7 +234,13 @@ const AdminSupportRequests = () => {
             </div>
 
             <div className="flex gap-2.5 pt-1">
-              <button 
+              <a
+                className="flex-1 admin-secondary-btn text-xs py-2 h-9 flex items-center justify-center gap-1.5"
+                href={`mailto:${selectedRequest.email}?subject=${encodeURIComponent('Re: Your Jhumroo support request')}&body=${encodeURIComponent(`Hi ${selectedRequest.name},\n\n\n\n---\nYour request:\n${selectedRequest.reason}`)}`}
+              >
+                <BiEnvelope size={15} /> Reply via Email
+              </a>
+              <button
                 className="flex-1 admin-primary-btn text-xs py-2 h-9"
                 onClick={() => handleUpdateStatus(selectedRequest._id, statusToUpdate)}
               >
