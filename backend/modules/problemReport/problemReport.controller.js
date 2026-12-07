@@ -1,5 +1,5 @@
 import ProblemReport from '../../models/ProblemReport.model.js';
-import { uploadImage as uploadImageToCloudinary, uploadVideo as uploadVideoToCloudinary } from '../../config/cloudinary.js';
+import { uploadToS3 } from '../../utils/s3.js';
 import { createNotification } from '../../utils/notificationService.js';
 import fs from 'fs';
 
@@ -45,10 +45,7 @@ export const uploadAttachment = async (req, res) => {
     const mime = req.file.mimetype;
     const isVideo = mime.startsWith('video/');
     const fileType = isVideo ? 'video' : 'image';
-    const uploadFn = isVideo ? uploadVideoToCloudinary : uploadImageToCloudinary;
-
-    // Upload to Cloudinary under problem-reports folder
-    const result = await uploadFn(req.file.path, 'jhumroo/problem-reports');
+    const result = await uploadToS3(req.file.path, 'problem-reports', mime);
 
     // Delete temp file
     if (fs.existsSync(req.file.path)) {
@@ -59,7 +56,7 @@ export const uploadAttachment = async (req, res) => {
       success: true,
       attachment: {
         url: result.url,
-        publicId: result.publicId,
+        publicId: result.key,
         fileType
       }
     });

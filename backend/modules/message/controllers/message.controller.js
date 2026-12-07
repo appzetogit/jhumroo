@@ -4,7 +4,7 @@ import User from '../../../models/User.model.js';
 import Reel from '../../../models/Reel.model.js';
 import Follow from '../../../models/Follow.model.js';
 import { asyncHandler } from '../../../middleware/errorHandler.js';
-import { uploadImage, uploadVideo, deleteFile } from '../../../config/cloudinary.js';
+import { uploadToS3, deleteFromS3 } from '../../../utils/s3.js';
 import { getIO, getOnlineSet } from '../../../config/socket.js';
 import { sendMessagePush } from '../../../utils/notificationService.js';
 import fs from 'fs';
@@ -319,16 +319,15 @@ export const sendMessage = asyncHandler(async (req, res) => {
       });
     }
 
-    // Upload to Cloudinary
-    const uploadFn = messageType === 'image' ? uploadImage : uploadVideo;
-    const result = await uploadFn(req.file.path, 'jhumroo/messages');
-    
-    // Delete temp file
-    fs.unlinkSync(req.file.path);
+    let result;
+    try {
+      result = await uploadToS3(req.file.path, 'messages', req.file.mimetype);
+    } finally {
+      fs.unlink(req.file.path, () => {});
+    }
 
     content.mediaUrl = result.url;
-    content.mediaPublicId = result.publicId;
-    if (result.thumbnail) content.thumbnail = result.thumbnail;
+    content.mediaPublicId = result.key;
   }
 
   // Create message
@@ -536,14 +535,12 @@ export const unsendMessage = asyncHandler(async (req, res) => {
     });
   }
 
+  // Read before content is replaced below (it used to be read after, so media was never deleted).
+  const mediaKey = message.content?.mediaPublicId;
   message.isUnsent = true;
   message.content = { text: 'This message was unsent' };
   await message.save();
-
-  // Delete media from Cloudinary if exists
-  if (message.content.mediaPublicId) {
-    await deleteFile(message.content.mediaPublicId, message.messageType);
-  }
+  if (mediaKey) deleteFromS3(mediaKey);
 
   // Emit socket event
   const io = getIO();

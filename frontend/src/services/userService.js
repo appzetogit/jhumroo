@@ -51,7 +51,7 @@ const userService = {
         headers: {
           'Content-Type': 'multipart/form-data',
         },
-        timeout: 60000, // 60 seconds for Cloudinary upload
+        timeout: 60000, // 60s for the server-side S3 upload
       });
       
       // Update stored user data

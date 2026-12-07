@@ -7,8 +7,7 @@ import Report from '../../../models/Report.model.js';
 import WatchAnalytics from '../../../models/WatchAnalytics.model.js';
 import ProfileVisit from '../../../models/ProfileVisit.model.js';
 import { asyncHandler } from '../../../middleware/errorHandler.js';
-import { uploadImage, deleteFile } from '../../../config/cloudinary.js';
-import { getFileUrl, deleteFromS3, deleteFromS3ByUrl } from '../../../utils/s3.js';
+import { getFileUrl, deleteFromS3, deleteFromS3ByUrl, uploadToS3 } from '../../../utils/s3.js';
 import fs from 'fs';
 import { isUserAllowedToViewReels } from '../../../utils/geoHelper.js';
 import { escapeRegex } from '../../../utils/regex.js';
@@ -300,25 +299,19 @@ export const uploadProfilePicture = asyncHandler(async (req, res) => {
   }
 
   const user = req.user;
+  const oldKey = user.profilePicture?.publicId;
 
-  // Delete old profile picture if exists
-  if (user.profilePicture.publicId) {
-    await deleteFile(user.profilePicture.publicId, 'image');
+  let result;
+  try {
+    result = await uploadToS3(req.file.path, 'profiles', req.file.mimetype);
+  } finally {
+    fs.unlink(req.file.path, () => {});
   }
 
-  // Upload new image
-  const result = await uploadImage(req.file.path, 'jhumroo/profiles');
-
-  // Delete temp file
-  fs.unlinkSync(req.file.path);
-
-  // Update user
-  user.profilePicture = {
-    url: result.url,
-    publicId: result.publicId
-  };
-
+  user.profilePicture = { url: result.url, publicId: result.key };
   await user.save();
+
+  if (oldKey) deleteFromS3(oldKey);
 
   res.status(200).json({
     success: true,
@@ -924,31 +917,14 @@ export const reportUser = asyncHandler(async (req, res) => {
 export const deleteAccount = asyncHandler(async (req, res) => {
   const userId = req.user._id;
 
-  // 1. Delete user profile picture from Cloudinary if exists
-  if (req.user.profilePicture && req.user.profilePicture.publicId) {
-    try {
-      await deleteFile(req.user.profilePicture.publicId, 'image');
-    } catch (err) {
-      console.error('Account Delete: Cloudinary user picture delete failed:', err.message);
-    }
-  }
+  // 1. Delete user profile picture (S3; deleteFromS3 logs and never throws)
+  await deleteFromS3(req.user.profilePicture?.publicId);
 
-  // 2. Find and delete all user's reels (including Cloudinary video, likes, saves and comments on each reel)
+  // 2. Find and delete all user's reels (S3 video + thumbnail, likes, saves and comments on each reel)
   const userReels = await Reel.find({ user: userId });
   for (const reel of userReels) {
-    if (reel.video && reel.video.publicId) {
-      try {
-        // Reels live on S3 now (publicId = S3 key); only legacy reels are on Cloudinary.
-        if (/^(uploads|reels)\//.test(reel.video.publicId)) {
-          await deleteFromS3(reel.video.publicId);
-          await deleteFromS3ByUrl(reel.video.thumbnail);
-        } else {
-          await deleteFile(reel.video.publicId, 'video');
-        }
-      } catch (err) {
-        console.error(`Account Delete: Cloudinary video delete failed for reel ${reel._id}:`, err.message);
-      }
-    }
+    await deleteFromS3(reel.video?.publicId);
+    await deleteFromS3ByUrl(reel.video?.thumbnail);
     // Delete likes, saves, and comments for this reel
     await Like.deleteMany({ reel: reel._id });
     await SavedReel.deleteMany({ reel: reel._id });

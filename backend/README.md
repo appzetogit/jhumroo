@@ -1,13 +1,13 @@
 # Jhumroo Backend API
 
-A robust backend API for Jhumroo - TikTok Clone built with Node.js, Express, MongoDB, and Cloudinary.
+A robust backend API for Jhumroo - TikTok Clone built with Node.js, Express, MongoDB, and AWS S3 + CloudFront.
 
 **Architecture**: Modular MVC - Each feature is organized into its own module containing controller and routes for better scalability and maintainability.
 
 ## 🚀 Features
 
 - **Authentication**: OTP-based phone authentication using Twilio
-- **User Management**: Complete profile management with Cloudinary integration
+- **User Management**: Complete profile management (media on S3)
 - **Reels**: Video upload, CRUD operations, likes, saves, and views
 - **Comments**: Instagram-like comment system with follow status, nested replies, and likes
 - **Social Features**: Follow/unfollow, followers, following
@@ -21,8 +21,7 @@ A robust backend API for Jhumroo - TikTok Clone built with Node.js, Express, Mon
 ```
 backend/
 ├── config/                 # Configuration files
-│   ├── database.js        # MongoDB connection
-│   └── cloudinary.js      # Cloudinary setup
+│   └── database.js        # MongoDB connection
 ├── models/                # Database models (Shared)
 │   ├── User.model.js
 │   ├── Reel.model.js
@@ -74,7 +73,7 @@ backend/
 
 - Node.js (v16 or higher)
 - MongoDB (local or Atlas)
-- Cloudinary account
+- AWS S3 bucket + CloudFront distribution
 - Twilio account (for OTP)
 
 ### 2. Installation
@@ -104,10 +103,12 @@ MONGODB_URI=mongodb://localhost:27017/jhumroo
 JWT_SECRET=your_super_secret_jwt_key_here
 JWT_EXPIRE=7d
 
-# Cloudinary Configuration
-CLOUDINARY_CLOUD_NAME=your_cloud_name
-CLOUDINARY_API_KEY=your_api_key
-CLOUDINARY_API_SECRET=your_api_secret
+# Media storage (AWS S3 + CloudFront)
+AWS_REGION=your_region
+AWS_ACCESS_KEY_ID=your_access_key
+AWS_SECRET_ACCESS_KEY=your_secret
+AWS_BUCKET_NAME=your_bucket
+CLOUDFRONT_DOMAIN=your_distribution.cloudfront.net
 
 # Twilio Configuration (for OTP)
 TWILIO_ACCOUNT_SID=your_account_sid
@@ -234,7 +235,7 @@ The server will run on `http://localhost:5000`
 - Database indexing
 - Denormalized stats for quick reads
 - Efficient pagination
-- Cloudinary CDN for media
+- CloudFront CDN for media
 
 ## 🧪 Testing
 
@@ -287,13 +288,13 @@ curl -X POST http://localhost:5000/api/auth/send-otp \
 ### Recommended Platforms
 - Backend: Heroku, Railway, Render
 - Database: MongoDB Atlas
-- Media Storage: Cloudinary
+- Media Storage: AWS S3 + CloudFront
 
 ### Production Checklist
 - [ ] Set `NODE_ENV=production`
 - [ ] Use strong JWT_SECRET
 - [ ] Set up MongoDB Atlas
-- [ ] Configure Cloudinary production account
+- [ ] Configure the S3 bucket and CloudFront distribution
 - [ ] Set up Twilio for OTP
 - [ ] Configure CORS for frontend domain
 - [ ] Set up monitoring (e.g., PM2)
@@ -303,7 +304,7 @@ curl -X POST http://localhost:5000/api/auth/send-otp \
 ## 📝 Notes
 
 - In development mode, OTP is logged to console instead of sending SMS
-- File uploads are temporarily stored in `./uploads` before Cloudinary upload
+- File uploads are temporarily stored in `./uploads` before the S3 upload
 - Stats are denormalized for performance (tradeoff: consistency vs speed)
 - Large view arrays are limited to 1000 entries to prevent document size issues
 

@@ -1,7 +1,7 @@
 import AdminNotification from '../../../models/AdminNotification.model.js';
 import User from '../../../models/User.model.js';
 import Notification from '../../../models/Notification.model.js';
-import { uploadImage } from '../../../config/cloudinary.js';
+import { uploadToS3 } from '../../../utils/s3.js';
 import { sendPush } from '../../../utils/notificationService.js';
 import { asyncHandler } from '../../../middleware/errorHandler.js';
 import fs from 'fs';
@@ -27,7 +27,7 @@ export const sendNotification = asyncHandler(async (req, res) => {
   // Handle image upload if present
   if (req.file) {
     try {
-      const result = await uploadImage(req.file.path, 'jhumroo/admin_notifications');
+      const result = await uploadToS3(req.file.path, 'admin_notifications', req.file.mimetype);
       imageUrl = result.url;
       // Clean up local temp file
       fs.unlinkSync(req.file.path);

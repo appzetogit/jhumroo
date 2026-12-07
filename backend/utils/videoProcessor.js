@@ -6,7 +6,7 @@ import { uploadToS3, getFileUrl, downloadFromS3 } from './s3.js';
 
 const MAX_AUDIO_BYTES = 30 * 1024 * 1024;
 
-/** https URL on our CDN / S3 / Cloudinary, or a host listed in AUDIO_ALLOWED_HOSTS (comma-separated). */
+/** https URL on our CDN / S3, or a host listed in AUDIO_ALLOWED_HOSTS (comma-separated). */
 export const isTrustedMediaUrl = (raw) => {
   let u;
   try { u = new URL(raw); } catch { return false; }
@@ -15,7 +15,6 @@ export const isTrustedMediaUrl = (raw) => {
   const extra = (process.env.AUDIO_ALLOWED_HOSTS || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
   return host === (process.env.CLOUDFRONT_DOMAIN || '').toLowerCase() ||
     /(^|\.)s3[.-][a-z0-9.-]*amazonaws\.com$/.test(host) ||
-    host === 'res.cloudinary.com' ||
     extra.includes(host);
 };
 

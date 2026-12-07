@@ -5,7 +5,7 @@ import User from '../../../models/User.model.js';
 import Like from '../../../models/Like.model.js';
 import SystemSetting from '../../../models/SystemSetting.model.js';
 import { asyncHandler } from '../../../middleware/errorHandler.js';
-import { deleteFile } from '../../../config/cloudinary.js';
+import { deleteFromS3, deleteFromS3ByUrl } from '../../../utils/s3.js';
 import { escapeRegex } from '../../../utils/regex.js';
 
 /**
@@ -122,23 +122,9 @@ export const deleteReel = asyncHandler(async (req, res) => {
     });
   }
 
-  // Delete video from cloudinary
-  if (reel.video?.publicId) {
-    try {
-      await deleteFile(reel.video.publicId, 'video');
-    } catch (error) {
-      console.error('Error deleting video from Cloudinary:', error);
-    }
-  }
-
-  // Delete thumbnail if exists
-  if (reel.thumbnail?.publicId) {
-    try {
-      await deleteFile(reel.thumbnail.publicId);
-    } catch (error) {
-      console.error('Error deleting thumbnail from Cloudinary:', error);
-    }
-  }
+  // Same as the owner's delete in reel.controller (both helpers log and never throw).
+  await deleteFromS3(reel.video?.publicId);
+  await deleteFromS3ByUrl(reel.video?.thumbnail);
 
   // Delete associated data
   await Promise.all([
