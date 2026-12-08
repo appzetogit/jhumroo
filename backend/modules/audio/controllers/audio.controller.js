@@ -2,8 +2,12 @@ import Audio from '../../../models/Audio.model.js';
 import Reel from '../../../models/Reel.model.js';
 import User from '../../../models/User.model.js';
 import { asyncHandler } from '../../../middleware/errorHandler.js';
-import { uploadToS3 } from '../../../utils/s3.js';
+import { uploadToS3, downloadFromS3 } from '../../../utils/s3.js';
 import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import mongoose from 'mongoose';
+import ffmpeg from 'fluent-ffmpeg';
 import { escapeRegex } from '../../../utils/regex.js';
 
 /**
@@ -258,6 +262,106 @@ export const toggleSaveAudio = asyncHandler(async (req, res) => {
     success: true,
     message: isSaved ? 'Audio removed from library' : 'Audio saved to library',
     isSaved: !isSaved
+  });
+});
+
+/**
+ * A creator's original sound as a hidden library audio. Created instantly with the reel's video as its url
+ * (players and the reel encoder both take the audio track of an mp4), then slimmed to an audio-only file in
+ * the background: pulling a 60 MB video inside the request blew the app's 30 s timeout.
+ */
+const createReelSound = async (reel) => {
+  const owner = reel.user?.username;
+  try {
+    return await Audio.create({
+      title: owner ? `Original Sound - @${owner}` : 'Original Sound',
+      artist: owner ? `@${owner}` : 'Original Audio',
+      url: reel.video.url,
+      thumbnail: reel.video?.thumbnail || '',
+      duration: Math.round(reel.video?.duration || 0),
+      category: 'Original',
+      isActive: false,
+      sourceReel: reel._id
+    });
+  } catch (e) {
+    // Two people saved the same sound at once: the other request created it first.
+    if (e?.code === 11000) return Audio.findOne({ sourceReel: reel._id });
+    throw e;
+  }
+};
+
+// ponytail: in-process background job, lost on restart (the audio then keeps the video url, which still plays).
+const slimReelSound = async (audioId, reel) => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'reel-sound-'));
+  const video = path.join(dir, 'video.mp4');
+  const out = path.join(dir, 'sound.m4a');
+  try {
+    // Local copy first: ffmpeg reading the mp4 over HTTP seeks back and forth and crawls (0.04x).
+    let input = reel.video.url;
+    if (reel.video.publicId) {
+      await downloadFromS3(reel.video.publicId, video);
+      input = video;
+    }
+    const meta = await new Promise((resolve) => ffmpeg.ffprobe(input, (err, m) => resolve(err ? null : m)));
+    const track = meta?.streams?.find((s) => s.codec_type === 'audio');
+    if (meta && !track) {
+      // Silent video: there is no sound to keep.
+      await Promise.all([
+        Audio.deleteOne({ _id: audioId }),
+        User.updateMany({ savedAudios: audioId }, { $pull: { savedAudios: audioId } }),
+        Reel.updateOne({ _id: reel._id }, { $unset: { 'music.audioId': 1 } })
+      ]);
+      return;
+    }
+    const codec = track?.codec_name === 'aac' ? ['-c:a copy'] : ['-c:a aac', '-b:a 128k'];
+    await new Promise((resolve, reject) =>
+      ffmpeg(input).noVideo().outputOptions([...codec, '-movflags +faststart']).on('end', resolve).on('error', reject).save(out)
+    );
+    const { url } = await uploadToS3(out, 'audio', 'audio/mp4');
+    await Audio.updateOne({ _id: audioId }, { $set: { url } });
+  } catch (e) {
+    console.error(`[ReelSound:${reel._id}] audio-only copy failed, keeping the video url:`, e.message);
+  } finally {
+    fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+};
+
+/**
+ * @desc    Toggle save the sound of a reel (library sound, or the creator's original sound)
+ * @route   POST /api/audios/from-reel/:reelId/save
+ * @access  Private
+ */
+export const toggleSaveReelSound = asyncHandler(async (req, res) => {
+  const { reelId } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(reelId)) {
+    return res.status(400).json({ success: false, message: 'Invalid reel id' });
+  }
+  const reel = await Reel.findOne({ _id: reelId, isActive: true }).populate('user', 'username');
+  if (!reel) return res.status(404).json({ success: false, message: 'Reel not found' });
+
+  let audioId = reel.music?.audioId;
+  if (!audioId) {
+    if (!reel.video?.url) return res.status(404).json({ success: false, message: 'Video not found' });
+    let audio = await Audio.findOne({ sourceReel: reel._id });
+    if (!audio) {
+      audio = await createReelSound(reel);
+      if (audio.url === reel.video.url) slimReelSound(audio._id, reel); // not awaited: runs after the response
+    }
+    audioId = audio._id;
+    // Link the reel to its sound so the Sound page and "Use this sound" reels group under it.
+    // Only audioId: setting music.url would make the app play it on top of the video's own audio.
+    await Reel.updateOne({ _id: reel._id }, { $set: { 'music.audioId': audioId } });
+  }
+
+  const user = await User.findById(req.user._id).select('savedAudios');
+  const isSaved = (user.savedAudios || []).some((id) => id && id.toString() === audioId.toString());
+  await User.updateOne({ _id: req.user._id }, isSaved ? { $pull: { savedAudios: audioId } } : { $addToSet: { savedAudios: audioId } });
+
+  res.status(200).json({
+    success: true,
+    message: isSaved ? 'Audio removed from library' : 'Audio saved to library',
+    isSaved: !isSaved,
+    audioId
   });
 });
 

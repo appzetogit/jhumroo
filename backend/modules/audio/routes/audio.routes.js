@@ -6,6 +6,7 @@ import {
   updateAudio, 
   deleteAudio,
   toggleSaveAudio,
+  toggleSaveReelSound,
   getSavedAudios
 } from '../controllers/audio.controller.js';
 import { protect, optionalAuth } from '../../../middleware/auth.js';
@@ -19,6 +20,7 @@ router.get('/', optionalAuth, getAudios);
 router.get('/saved', protect, getSavedAudios);
 router.get('/:id', getAudioById);
 router.post('/:id/save', protect, toggleSaveAudio);
+router.post('/from-reel/:reelId/save', protect, toggleSaveReelSound);
 
 // Admin routes (Protected)
 router.post('/', protectAdmin, uploadAudioLibrary, createAudio);

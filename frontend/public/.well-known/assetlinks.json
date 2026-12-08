@@ -1,0 +1,13 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.user.jhumroo",
+      "sha256_cert_fingerprints": [
+        "98:EF:81:4E:C2:F6:9E:B2:59:DE:4D:FA:29:00:C6:6E:AC:AF:7E:E4:C3:98:63:F7:B6:CF:58:B9:0B:F6:02:48",
+        "6F:46:47:AE:D7:44:9E:E9:F0:A6:7C:48:78:E3:15:49:89:A2:F9:4D:56:61:B4:C5:73:8E:E4:74:CB:77:74:C7"
+      ]
+    }
+  }
+]

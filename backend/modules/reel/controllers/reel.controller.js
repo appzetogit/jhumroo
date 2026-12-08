@@ -21,10 +21,15 @@ import { rankFeed } from '../feedRanking.js';
 import UserPreference from '../../../models/UserPreference.model.js';
 import fs from 'fs';
 import axios from 'axios';
+import ffmpeg from 'fluent-ffmpeg';
 import { escapeRegex } from '../../../utils/regex.js';
 
 // Premium creators get Ultra HD (1080p, higher bitrate) processing.
 const hdFor = (u) => ({ hd: Boolean(u?.isPremium && u?.premiumExpiresAt && new Date(u.premiumExpiresAt) > new Date()) });
+// Longest video a user may post, seconds: premium 2:10, free 60 s (the app enforces the same in Create).
+const maxVideoSec = (u) => (hdFor(u).hd ? 130 : 60);
+const probeDuration = (url) =>
+  new Promise((resolve) => ffmpeg.ffprobe(url, (err, m) => resolve(err ? 0 : Number(m?.format?.duration) || 0)));
 
 /**
  * Safely parses location fields from the client
@@ -194,6 +199,16 @@ export const completeUpload = asyncHandler(async (req, res) => {
 
   // Get raw video URL
   const rawUrl = await getFileUrl(key);
+
+  // Length limit (old app builds and tampered clients skip the app's own check). 2 s grace for encoder
+  // rounding; an unreadable file passes here and the encode's -t cap still cuts it.
+  if (!isPhoto) {
+    const max = maxVideoSec(req.user);
+    // The upload is left in place: a Retry from the app probes it again and is refused again.
+    if ((await probeDuration(rawUrl)) > max + 2) {
+      return res.status(400).json({ success: false, message: `Videos can be up to ${max > 60 ? '2:10' : '60 seconds'}` });
+    }
+  }
 
   // Create reel record — mark as 'completed' immediately so it shows
   // in the feed right away. Background processing will update the
@@ -1415,17 +1430,26 @@ export const searchReels = asyncHandler(async (req, res) => {
     });
   }
 
-  const { q, hashtag } = req.query;
+  const { q, hashtag, audioId, reelId } = req.query;
   const page = parseInt(req.query.page) || 1;
   const limit = Math.min(parseInt(req.query.limit) || 20, 50);
   const skip = (page - 1) * limit;
 
-  let query = { 
+  let query = {
     isActive: true,
     status: 'completed'
   };
 
-  if (hashtag) {
+  // Sound page: audioId = every reel made with that library sound; reelId = a creator's original sound,
+  // which has no library entry, so only its own reel uses it.
+  if (audioId || reelId) {
+    const id = String(audioId || reelId);
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: 'Invalid sound id' });
+    }
+    if (audioId) query['music.audioId'] = new mongoose.Types.ObjectId(id);
+    else query._id = new mongoose.Types.ObjectId(id);
+  } else if (hashtag) {
     query.hashtags = hashtag.toLowerCase();
   } else if (q) {
     query.$or = [
@@ -1450,7 +1474,8 @@ export const searchReels = asyncHandler(async (req, res) => {
     ]);
     const reportedReelIds = reportedReels.map(r => r.reportedItem);
     if (reportedReelIds.length > 0) {
-      query._id = { $nin: reportedReelIds };
+      // keep a reelId filter set above: _id must match it AND not be reported
+      query._id = query._id ? { $eq: query._id, $nin: reportedReelIds } : { $nin: reportedReelIds };
     }
     if (blockedUserIds.length > 0) {
       query.user = { $nin: blockedUserIds };

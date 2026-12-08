@@ -126,7 +126,10 @@ const encodeReel = async (videoId, rawKey, music, opts = {}) => {
       } else {
         audio = ['-an'];
       }
-      command = command.outputOptions([...video, ...audio, '-movflags +faststart']);
+      // Length cap (premium 2:10, free 60 s, +2 s grace): backstop for uploads that skipped completeUpload's check.
+      // opts.maxSec: 0 = no cap (re-processing reels posted before the limit).
+      const maxSec = opts.maxSec ?? (opts.hd ? 132 : 62);
+      command = command.outputOptions([...video, ...audio, ...(maxSec ? [`-t ${maxSec}`] : []), '-movflags +faststart']);
       // Cap width (720 standard / 1080 premium) when re-encoding; filters can't run on a copied stream.
       if (!copyVideo) command = command.videoFilters(`scale='min(${maxW},iw)':-2`);
 

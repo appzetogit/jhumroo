@@ -38,7 +38,7 @@ const healReels = async () => {
       console.log(`Music Config:`, reel.music);
 
       try {
-        const processed = await processReelWithAudio(reel._id, rawKey, reel.music);
+        const processed = await processReelWithAudio(reel._id, rawKey, reel.music, { maxSec: 0 }); // old reels keep their full length
         
         console.log(`[Heal] Process successful for ${videoId}`);
         

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BrowserRouter as Router, Routes, Route, useLocation, Navigate, Link } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, useLocation, Navigate, Link, useParams } from 'react-router-dom';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
 import { AdminConfigProvider } from './context/AdminConfigContext';
 import AdminLayout from './modules/admin/AdminLayout';
@@ -125,6 +125,100 @@ const SupportPage = () => {
   );
 };
 
+const ANDROID_PACKAGE = 'com.user.jhumroo';
+
+/**
+ * /reel/:id — where a shared reel link lands when the app is NOT installed (with the app, Android opens the
+ * link in the app via assetlinks.json). Plays the reel in its own orientation, plus open-app / store buttons.
+ */
+const ReelPage = () => {
+  const { id } = useParams();
+  const [reel, setReel] = useState(null);
+  const [error, setError] = useState('');
+  const [links, setLinks] = useState({});
+
+  useEffect(() => {
+    api.get(`/reels/${id}`)
+      .then((res) => (res.success && res.reel ? setReel(res.reel) : setError(res.message || 'Reel not found')))
+      .catch((err) => setError(err?.message || 'Reel not found'));
+    adminStaticPageService.getAppLinks()
+      .then((res) => res.success && setLinks(res.links))
+      .catch(() => {});
+  }, [id]);
+
+  const isAndroid = /android/i.test(navigator.userAgent);
+  // Android: opens the app on this reel, or the Play Store when it isn't installed.
+  const openInApp = `intent://jhumroo.in/reel/${id}#Intent;scheme=https;package=${ANDROID_PACKAGE};end`;
+  const unavailable = error || reel?.isActive === false || reel?.user?.isPrivate;
+  const user = reel?.user;
+
+  return (
+    <div className="min-h-screen h-full overflow-y-auto bg-black text-white px-4 py-6">
+      <div className="max-w-md mx-auto flex flex-col items-center gap-4">
+        <Link to="/" className="flex items-center gap-2 self-start">
+          <img src={logo} alt="Jhumroo" className="w-8 h-8 object-contain" />
+          <span className="font-bold">Jhumroo</span>
+        </Link>
+
+        {!reel && !error ? (
+          <p className="text-white/60 py-24">Loading…</p>
+        ) : unavailable ? (
+          <div className="text-center py-20">
+            <h1 className="text-xl font-semibold">{reel?.user?.isPrivate ? 'This account is private' : 'This reel is not available'}</h1>
+            <p className="text-white/60 mt-2">Open Jhumroo to see more reels.</p>
+          </div>
+        ) : (
+          <>
+            {/* object-contain: portrait, landscape and square reels all show uncropped, as uploaded */}
+            {reel.isPhoto ? (
+              <img src={reel.video?.url} alt={reel.caption || 'Jhumroo post'} className="w-full max-h-[75vh] object-contain rounded-2xl bg-white/5" />
+            ) : (
+              <video
+                src={reel.video?.url}
+                poster={reel.video?.thumbnail}
+                className="w-full max-h-[75vh] object-contain rounded-2xl bg-white/5"
+                controls
+                autoPlay
+                muted
+                loop
+                playsInline
+              />
+            )}
+            <div className="w-full">
+              {user && (
+                <p className="font-semibold">@{user.username}{user.isVerified ? ' ✓' : ''}</p>
+              )}
+              {reel.caption && <p className="text-white/80 mt-1 whitespace-pre-wrap break-words">{reel.caption}</p>}
+            </div>
+          </>
+        )}
+
+        <div className="w-full flex flex-col gap-3 mt-2">
+          {isAndroid ? (
+            <a href={openInApp} className="w-full text-center rounded-xl bg-[#FE2C55] py-3 font-semibold hover:bg-[#FE2C55]/90 transition">
+              Open in Jhumroo app
+            </a>
+          ) : null}
+          <div className="flex flex-col sm:flex-row gap-3 justify-center">
+            {links.playStoreUrl && (
+              <a href={links.playStoreUrl} target="_blank" rel="noopener noreferrer" className={storeBtn}>
+                <FaGooglePlay size={24} />
+                <span className="text-left leading-tight"><span className="block text-xs">GET IT ON</span><span className="block font-semibold">Google Play</span></span>
+              </a>
+            )}
+            {links.appStoreUrl && (
+              <a href={links.appStoreUrl} target="_blank" rel="noopener noreferrer" className={storeBtn}>
+                <FaApple size={26} />
+                <span className="text-left leading-tight"><span className="block text-xs">Download on the</span><span className="block font-semibold">App Store</span></span>
+              </a>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 const AppContent = () => {
   const { pathname } = useLocation();
   const { theme } = useTheme();
@@ -143,6 +237,7 @@ const AppContent = () => {
         <Route path="/privacy-policy" element={<StaticPage slug="privacy-policy" />} />
         <Route path="/child-policy" element={<StaticPage slug="child-policy" />} />
         <Route path="/support" element={<SupportPage />} />
+        <Route path="/reel/:id" element={<ReelPage />} />
         <Route path="/admin/login" element={<AdminLogin />} />
         <Route
           path="/admin/*"

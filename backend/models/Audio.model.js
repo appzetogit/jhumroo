@@ -32,6 +32,14 @@ const audioSchema = new mongoose.Schema(
     isActive: {
       type: Boolean,
       default: true
+    },
+    // Set when this audio was extracted from a creator's original sound (saved from the Sound page).
+    // Such audios are isActive:false: not listed in the public library, only in the savers' Saved tab.
+    sourceReel: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Reel',
+      unique: true,
+      sparse: true
     }
   },
   {
