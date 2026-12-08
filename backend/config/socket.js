@@ -245,6 +245,7 @@ export const initSocket = (server) => {
         };
         liveRooms.set(liveId, room);
       } else {
+        clearTimeout(room.endTimer); // back after a disconnect: keep the live running
         room.broadcasterSocketId = socket.id;
         room.broadcasterUserId = userId;
       }
@@ -534,21 +535,26 @@ export const initSocket = (server) => {
           const room = liveRooms.get(liveId);
           if (room) {
             if (room.broadcasterSocketId === socket.id) {
-              // Broadcaster disconnected
-              console.log(`[Socket] Broadcaster disconnected from live ${liveId}`);
-              io.to(`live_${liveId}`).emit('live_stream_ended', {
-                liveId,
-                message: 'Broadcaster disconnected'
-              });
-              liveRooms.delete(liveId);
-              io.emit('user_left_live', { liveId, broadcasterId: room.broadcasterUserId || userId });
-              try {
-                await LiveStream.findByIdAndUpdate(liveId, {
-                  status: 'ended',
-                  endedAt: new Date(),
-                  currentViewersCount: 0
+              // A mobile socket blips (network switch, brief background): end only if the broadcaster
+              // hasn't re-registered within 30s, else the live dies for everyone while it still streams.
+              console.log(`[Socket] Broadcaster disconnected from live ${liveId}, waiting 30s`);
+              clearTimeout(room.endTimer);
+              room.endTimer = setTimeout(async () => {
+                if (liveRooms.get(liveId) !== room || room.broadcasterSocketId !== socket.id) return;
+                io.to(`live_${liveId}`).emit('live_stream_ended', {
+                  liveId,
+                  message: 'Broadcaster disconnected'
                 });
-              } catch (err) {}
+                liveRooms.delete(liveId);
+                io.emit('user_left_live', { liveId, broadcasterId: room.broadcasterUserId || userId });
+                try {
+                  await LiveStream.updateOne({ _id: liveId, status: 'live' }, {
+                    status: 'ended',
+                    endedAt: new Date(),
+                    currentViewersCount: 0
+                  });
+                } catch (err) {}
+              }, 30000);
             } else if (room.viewers.has(socket.id)) {
               // Viewer disconnected
               room.viewers.delete(socket.id);
